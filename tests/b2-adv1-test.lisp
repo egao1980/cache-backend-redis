@@ -377,7 +377,7 @@ $90: a server reads 90 octets as the value, skips two, and runs the other
 
 (deftest a-server-that-stops-reading-is-a-connection-error-not-a-hang
   (if (uiop:os-windows-p)
-      (skip "Windows, TCP: SBCL reads a socket with no timeout (cache-backend-redis#9)")
+      (skip "Windows, TCP: a blocking write is not bounded (cache-backend-redis#13)")
       (%call-with-deaf-server
        (lambda (port)
          (let ((got (%call-with-limit 5 (lambda ()

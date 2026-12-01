@@ -190,24 +190,34 @@ connections and never writes."
       (usocket:socket-close listener))))
 
 (deftest-parametrize a-silent-server-is-a-connection-error-not-a-hang
-    ((tls)
-     (nil)
-     (t))
-  ;; The :connect-timeout deadline (SBCL) ends the wait; over TCP the socket
-  ;; stream's timeout does too. On Windows SBCL reads a socket without
-  ;; either (egao1980/cache-backend-redis#9), so only TLS is checked there.
-  (if (and (not tls) (uiop:os-windows-p))
-      (skip "Windows, TCP: SBCL reads a socket with no timeout (cache-backend-redis#9)")
-      (%call-with-silent-server
-       (lambda (port)
-         (let ((got (%call-with-limit 5 (lambda ()
-                                          (with-redis-cache (c :host "127.0.0.1" :port port
-                                                               :tls tls :tls-verify nil
-                                                               :connect-timeout 1/2)
-                                            (cache-protocol:cache-get c "k"))))))
-           (ok (typep got 'cache-protocol:cache-connection-error)
-               (format nil "~:[TCP~;TLS~]: a server that never answers → connection error (got ~A)"
-                       tls got)))))))
+    ((tls waiting)
+     (nil :default)
+     (nil t)
+     (t :default))
+  ;; The :connect-timeout deadline ends the wait. On Windows SBCL a plain
+  ;; socket read takes no deadline, so the stream waits for the socket before
+  ;; each read (%WAITING-STREAM, egao1980/cache-backend-redis#9); WAITING T
+  ;; forces that stream on every OS. The call must fail soon after 0.5 s.
+  (%call-with-silent-server
+   (lambda (port)
+     (let* ((start (get-internal-real-time))
+            (got (%call-with-limit
+                  5 (lambda ()
+                      (let ((cache-backend-redis::*wait-before-socket-reads*
+                              (if (eq waiting :default)
+                                  cache-backend-redis::*wait-before-socket-reads*
+                                  waiting)))
+                        (with-redis-cache (c :host "127.0.0.1" :port port
+                                             :tls tls :tls-verify nil
+                                             :connect-timeout 1/2)
+                          (cache-protocol:cache-get c "k"))))))
+            (elapsed (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+       (ok (typep got 'cache-protocol:cache-connection-error)
+           (format nil "~:[TCP~;TLS~] (waiting ~A): a server that never answers → connection error (got ~A)"
+                   tls waiting got))
+       (ok (< elapsed 3)
+           (format nil "~:[TCP~;TLS~] (waiting ~A): within the 0.5 s timeout + margin (took ~,2F s)"
+                   tls waiting elapsed))))))
 
 ;;; --- CAS and RESP3 details -----------------------------------------------------
 
