@@ -359,18 +359,106 @@ than be ignored, since no handshake runs on it."
               (redis-cache-backend-port backend))
       "redis stream"))
 
+(defvar *io-deadline* nil
+  "NIL, or the internal real time by which the current command's reads must
+be done: %CALL-WITH-IO-DEADLINE binds it to CONNECT-TIMEOUT from now.")
+
+(defvar *wait-before-socket-reads* #+(and sbcl win32) t #-(and sbcl win32) nil
+  "Read a plain-TCP connection through a %WAITING-STREAM, which waits for
+the socket (usocket WAIT-FOR-INPUT, until *IO-DEADLINE*) before each read.
+On by default on Windows SBCL, whose fd-stream reads a socket with a
+blocking recv() that neither the stream's :TIMEOUT nor SB-SYS:WITH-DEADLINE
+can end (refill-input-buffer skips WAIT-UNTIL-FD-USABLE on win32,
+cache-backend-redis#9). The same mechanism as mq-backend-amqp's
+*BYTE-WISE-DEADLINE-READS*. Bound when the connection is made.")
+
+(defclass %waiting-stream (trivial-gray-streams:fundamental-binary-input-stream
+                           trivial-gray-streams:fundamental-binary-output-stream)
+  ((stream :initarg :stream :reader %ws-stream)
+   (socket :initarg :socket :reader %ws-socket))
+  (:documentation "An (unsigned-byte 8) stream over a usocket's socket stream
+that reads an octet only once the socket has one (LISTEN, else
+WAIT-FOR-INPUT until *IO-DEADLINE*), so no read blocks past the deadline:
+past it USOCKET:TIMEOUT-ERROR is signalled. Writes go straight through."))
+
+(defun %ws-wait (stream)
+  "Return once STREAM's socket has an octet or its end; past *IO-DEADLINE*
+signal USOCKET:TIMEOUT-ERROR."
+  (let ((inner (%ws-stream stream))
+        (socket (%ws-socket stream)))
+    (loop until (listen inner)
+          do (let ((left (and *io-deadline*
+                              (/ (- *io-deadline* (get-internal-real-time))
+                                 internal-time-units-per-second))))
+               (when (and left (not (plusp left)))
+                 (error 'usocket:timeout-error :socket socket))
+               ;; Ready is an octet or the end of the stream: READ-BYTE
+               ;; does not block then.
+               (when (usocket:wait-for-input socket :timeout (and left (float left))
+                                                    :ready-only t)
+                 (return))))))
+
+(defmethod trivial-gray-streams:stream-read-byte ((stream %waiting-stream))
+  (%ws-wait stream)
+  (read-byte (%ws-stream stream) nil :eof))
+
+(defmethod trivial-gray-streams:stream-read-sequence ((stream %waiting-stream) sequence
+                                                      start end &key)
+  ;; One wait, then the octets already there; a wait again only when they run out.
+  (let ((inner (%ws-stream stream))
+        (end (or end (length sequence))))
+    (loop with i = start
+          while (< i end)
+          do (%ws-wait stream)
+             (let ((octet (read-byte inner nil nil)))
+               (unless octet
+                 (return i))
+               (setf (elt sequence i) octet)
+               (incf i)
+               (loop while (and (< i end) (listen inner))
+                     do (setf (elt sequence i) (read-byte inner))
+                        (incf i)))
+          finally (return i))))
+
+(defmethod trivial-gray-streams:stream-listen ((stream %waiting-stream))
+  (listen (%ws-stream stream)))
+
+(defmethod trivial-gray-streams:stream-write-byte ((stream %waiting-stream) integer)
+  (write-byte integer (%ws-stream stream)))
+
+(defmethod trivial-gray-streams:stream-write-sequence ((stream %waiting-stream) sequence
+                                                       start end &key)
+  (write-sequence sequence (%ws-stream stream) :start start :end end)
+  sequence)
+
+(defmethod trivial-gray-streams:stream-force-output ((stream %waiting-stream))
+  (force-output (%ws-stream stream)))
+
+(defmethod trivial-gray-streams:stream-finish-output ((stream %waiting-stream))
+  (finish-output (%ws-stream stream)))
+
+(defmethod stream-element-type ((stream %waiting-stream))
+  '(unsigned-byte 8))
+
+(defmethod close ((stream %waiting-stream) &key abort)
+  (close (%ws-stream stream) :abort abort)
+  (call-next-method))
+
 (defun %call-with-io-deadline (backend thunk)
-  "Call THUNK. On SBCL a managed connection runs it under a deadline of
+  "Call THUNK. A managed connection runs it under a deadline of
 CONNECT-TIMEOUT seconds, so a command (or the connect and TLS handshake)
 that the server does not answer in time fails instead of blocking for
-ever. The socket stream's own timeout (usocket's :TIMEOUT) bounds each wait
-on a plain connection, but SBCL does not apply it on Windows, and cl+ssl
-reads the socket itself."
+ever: on SBCL SB-SYS:WITH-DEADLINE bounds every wait for the socket, and
+*IO-DEADLINE* bounds the reads of a %WAITING-STREAM (plain TCP on Windows,
+where SBCL reads a socket without a timeout or a deadline,
+cache-backend-redis#9)."
   (let ((seconds (and (%managed-p backend)
                       (slot-value backend 'connect-timeout))))
     (if seconds
-        #+sbcl (sb-sys:with-deadline (:seconds seconds) (funcall thunk))
-        #-sbcl (funcall thunk)
+        (let ((*io-deadline* (+ (get-internal-real-time)
+                                (round (* seconds internal-time-units-per-second)))))
+          #+sbcl (sb-sys:with-deadline (:seconds seconds) (funcall thunk))
+          #-sbcl (funcall thunk))
         (funcall thunk))))
 
 (defmacro %with-transport-errors ((backend &key (deadline t)) &body body)
@@ -509,9 +597,11 @@ travels as a %SECRET, so no frame of a backtrace shows it."
 On SBCL outside Windows a plain-TCP socket is made non-blocking once
 connected: a blocking write() to a server that stops reading would hang
 past the per-command deadline, while SBCL waits for a non-blocking one
-under it. (On Windows SBCL reads a socket with no timeout at all,
-cache-backend-redis#9; TLS goes through cl+ssl, which waits with the
-deadline.)"
+under it. With *WAIT-BEFORE-SOCKET-READS* (Windows SBCL, where a socket
+read takes no timeout or deadline, cache-backend-redis#9) a plain-TCP
+stream is a %WAITING-STREAM, which waits for the socket until the
+deadline before each read. TLS goes through cl+ssl, which waits with the
+deadline."
   (with-slots (host port tls tls-verify connect-timeout) backend
     (let ((socket (%with-transport-errors (backend :deadline nil)
                     ;; usocket's own :TIMEOUT bounds the connect; a deadline around it
@@ -523,21 +613,25 @@ deadline.)"
           (done nil))
       (setf (%socket backend) socket)
       (unwind-protect
-          (let ((stream (%with-transport-errors (backend)
-                          (cond
-                            (tls
-                             (cl+ssl:make-ssl-client-stream
-                              (usocket:socket-stream socket)
-                              :hostname host :verify tls-verify))
-                            (t
-                             #+(and sbcl (not win32))
-                             (setf (sb-bsd-sockets:non-blocking-mode (usocket:socket socket)) t)
-                             (usocket:socket-stream socket))))))
-            (setf (redis-cache-backend-stream backend) stream)
-            (%handshake backend stream)
-            (setf done t
-                  (%ever-connected backend) t)
-            stream)
+           (let ((stream (%with-transport-errors (backend)
+                           (cond
+                             (tls
+                              (cl+ssl:make-ssl-client-stream
+                               (usocket:socket-stream socket)
+                               :hostname host :verify tls-verify))
+                             (t
+                              #+(and sbcl (not win32))
+                              (setf (sb-bsd-sockets:non-blocking-mode (usocket:socket socket)) t)
+                              (if *wait-before-socket-reads*
+                                  (make-instance '%waiting-stream
+                                                 :stream (usocket:socket-stream socket)
+                                                 :socket socket)
+                                  (usocket:socket-stream socket)))))))
+             (setf (redis-cache-backend-stream backend) stream)
+             (%handshake backend stream)
+             (setf done t
+                   (%ever-connected backend) t)
+             stream)
         (unless done
           (%drop-connection backend))))))
 
