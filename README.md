@@ -1,6 +1,6 @@
 # cache-backend-redis
 
-RESP3 Redis / Valkey backend for [`cache-protocol`](https://github.com/egao1980/cache-protocol). Give it a host (or a `redis://` URL) and it owns the connection: TCP through usocket, TLS through [`cl-stack-ssl`](https://github.com/egao1980/cl-stack-ssl) (cl+ssl), `HELLO 3` with `AUTH`, `SELECT`, reconnect after a dropped socket, `close`. Or hand it a stream / `send-fn` you manage. Unit tests need no live Valkey: they use a fake RESP server, in memory or on an ephemeral TCP port.
+RESP3 Redis / Valkey backend for [`cache-protocol`](https://github.com/egao1980/cache-protocol). Give it a host (or a `redis://` URL) and it owns the connection: TCP through [`io-socket`](https://github.com/egao1980/io-protocol#io-socket-deadline-bounded-socket-streams) (deadline-bounded non-blocking sockets), TLS through [`cl-stack-ssl`](https://github.com/egao1980/cl-stack-ssl) (cl+ssl), `HELLO 3` with `AUTH`, `SELECT`, reconnect after a dropped socket, `close`. Or hand it a stream / `send-fn` you manage. Unit tests need no live Valkey: they use a fake RESP server, in memory or on an ephemeral TCP port.
 
 ```lisp
 (asdf:load-system "cache-backend-redis")
@@ -32,7 +32,7 @@ RESP3 Redis / Valkey backend for [`cache-protocol`](https://github.com/egao1980/
 | `:db` | `0` | `SELECT db` after the handshake |
 | `:tls` `:tls-verify` | `nil` `:required` | cl+ssl client stream with SNI and hostname check; the OS trust store comes from cl-stack-ssl |
 | `:client-name` | `nil` | `HELLO ... SETNAME` |
-| `:connect-timeout` | `5` | seconds for the connect, the TLS handshake and each command: a server that does not answer in time is a `cache-connection-error`, not a hang (on SBCL a deadline per command, writes included: outside Windows the plain-TCP socket is non-blocking once connected, so a server that stops reading cannot block a large write; elsewhere usocket's socket timeout per wait). On Windows, where SBCL reads a plain socket with no timeout, each read first waits for the socket until the deadline ([#9](https://github.com/egao1980/cache-backend-redis/issues/9)); a write to a server that stops reading is not bounded there yet ([#13](https://github.com/egao1980/cache-backend-redis/issues/13)) |
+| `:connect-timeout` | `5` | seconds for the connect, the TLS handshake and each command: a server that does not answer in time, or stops reading a large write, is a `cache-connection-error`, not a hang. The connection is an io-socket `deadline-stream` on every OS, with this as its idle read/write window, and each command (the TLS handshake included) runs under `io-socket:with-io-deadline` of the same length. On ECL and other Lisps without io-socket write support, writes are not bounded (see io-socket's limits) |
 | `:retries` | `1` | resends after a dropped socket or a refused reconnect |
 | `:retry-delay` | `1/10` | seconds before the second resend, doubled for each later one (capped at 2 s); the first resend goes at once |
 | `:stream` | | an `(unsigned-byte 8)` stream the caller owns (never closed by the backend) |
@@ -60,12 +60,12 @@ The connection opens on first use. A server without `HELLO` (Redis 5) gets `AUTH
 
 | situation | condition |
 |---|---|
-| refused / timed out connect, dropped socket, TLS failure (a certificate that does not name the host included), EOF | `cache-connection-error`, the usocket / stream / cl+ssl condition in `cause` |
+| refused / timed out connect, dropped socket, TLS failure (a certificate that does not name the host included), EOF | `cache-connection-error`, the io-socket (`io-timeout`, `io-socket-error`) / usocket / stream / cl+ssl condition in `cause` |
 | `-LOADING` reply (a restarting server still loading its dataset) | `cache-connection-error`: the connection is dropped and the command resent, as for a dropped socket |
 | server error reply (`WRONGPASS`, `SET ... EX 0`, `INCR` of `"abc"`, script error) | `cache-error` with the server's text and the key |
 | CAS mismatch | `cache-cas-mismatch` with restart `use-value` |
 
-Once the backend has had a connection, a dropped socket is retried transparently on a new one, up to `:retries` resends. Each resend counts, so `:retries 3` survives a server that drops the idle connection and then the first reconnect while it restarts; a refused reconnect is retried too, after the `:retry-delay` backoff, in that call and in every later one: a call that gave up while the server restarts does not make the next call fail fast. A backend that never connected fails after its first connect attempt (wrong host or port). How long a refused connect takes depends on the platform: macOS reports it at once; on Linux usocket waits out `:connect-timeout` ([cl-stack-systems#81](https://github.com/egao1980/cl-stack-systems/issues/81)); Windows takes about 2 s, and usocket's SBCL backend applies no connect timeout there.
+Once the backend has had a connection, a dropped socket is retried transparently on a new one, up to `:retries` resends. Each resend counts, so `:retries 3` survives a server that drops the idle connection and then the first reconnect while it restarts; a refused reconnect is retried too, after the `:retry-delay` backoff, in that call and in every later one: a call that gave up while the server restarts does not make the next call fail fast. A backend that never connected fails after its first connect attempt (wrong host or port). The connect goes through `io-socket:socket-connect`, bounded by `:connect-timeout` on every OS; Linux and macOS report a refused connect at once, Windows (which retries the SYN) after about 2 s.
 
 Resends are at-least-once, as in redis-py: a command whose reply was lost may run twice, so an `INCR` can count twice and a CAS that did swap can report `cache-cas-mismatch`. A command whose reply is not read to the end (an error half-way, a timeout or another non-local exit around the call) drops the connection, so the rest of that reply never reaches the next command. A caller's `:stream` cannot be dropped: after such an error, discard it. Past that the `cache-connection-error` carries a `reconnect` restart:
 

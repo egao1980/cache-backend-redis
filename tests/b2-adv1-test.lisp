@@ -376,20 +376,19 @@ $90: a server reads 90 octets as the value, skips two, and runs the other
       (usocket:socket-close listener))))
 
 (deftest a-server-that-stops-reading-is-a-connection-error-not-a-hang
-  (if (uiop:os-windows-p)
-      (skip "Windows, TCP: a blocking write is not bounded (cache-backend-redis#13)")
-      (%call-with-deaf-server
-       (lambda (port)
-         (let ((got (%call-with-limit 5 (lambda ()
-                                          (with-redis-cache (c :host "127.0.0.1" :port port
-                                                               :connect-timeout 1/2 :retries 0)
-                                            (cache-protocol:cache-put
-                                             c "k" (make-string (* 16 1024 1024)
-                                                                :initial-element #\a)))))))
-           (ok (typep got 'cache-protocol:cache-connection-error)
-               (format nil "a 16 MB put to a server that reads nothing, :connect-timeout 1/2 → ~
-                            connection error within 5 s (got ~A)"
-                       got)))))))
+  ;; Every OS, Windows included (cache-backend-redis#13): io-socket bounds the write.
+  (%call-with-deaf-server
+   (lambda (port)
+     (let ((got (%call-with-limit 5 (lambda ()
+                                      (with-redis-cache (c :host "127.0.0.1" :port port
+                                                           :connect-timeout 1/2 :retries 0)
+                                        (cache-protocol:cache-put
+                                         c "k" (make-string (* 16 1024 1024)
+                                                            :initial-element #\a)))))))
+       (ok (typep got 'cache-protocol:cache-connection-error)
+           (format nil "a 16 MB put to a server that reads nothing, :connect-timeout 1/2 → ~
+                        connection error within 5 s (got ~A)"
+                   got))))))
 
 ;;; --- 8. The password is in the backtrace of a failed handshake ----------------
 ;;;
