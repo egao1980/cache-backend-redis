@@ -167,8 +167,10 @@ a time. DROP-AFTER closes the first connection after that many replies."
                (cache-protocol:cache-connection-error (e) e))))
       (ok e "cache-connection-error")
       (ok (and e (typep (cache-protocol:cache-connection-error-cause e)
-                        'usocket:socket-error))
-          "the usocket condition is kept as CAUSE")
+                        '(or io-socket:io-socket-error io-socket:io-connect-timeout
+                          usocket:socket-error)))
+          (format nil "the socket condition is kept as CAUSE (got ~S)"
+                  (and e (type-of (cache-protocol:cache-connection-error-cause e)))))
       (ok (and e (search "127.0.0.1:1" (princ-to-string e))) "the report names the endpoint"))))
 
 (deftest close-releases-and-reports

@@ -1,11 +1,11 @@
 (defsystem "cache-backend-redis"
-  :version "0.2.3"
+  :version "0.3.0"
   :description "RESP3 Redis/Valkey backend for cache-protocol (host/port or redis:// URL with AUTH, SELECT, TLS; or an injected stream / send-fn)"
   :author "egao1980"
   :license "MIT"
   :depends-on ((:version "cache-protocol" "0.2.0") (:version "encoding-protocol" "0.3.0")
                "flexi-streams"
-               "usocket" "trivial-gray-streams" (:version "quri" "0.7.2") "cl-stack-ssl" "bordeaux-threads")
+               "usocket" (:version "io-socket" "0.2.0") (:version "quri" "0.7.2") "cl-stack-ssl" "bordeaux-threads")
   :serial t
   :pathname "src"
   :components ((:file "package")
@@ -15,7 +15,7 @@
   :in-order-to ((test-op (test-op "cache-backend-redis/tests"))))
 
 (defsystem "cache-backend-redis/tests"
-  :depends-on ("cache-backend-redis" "encoding-protocol" "flexi-streams" "rove" "usocket"
+  :depends-on ("cache-backend-redis" "encoding-protocol" "flexi-streams" "rove" "usocket" "io-socket"
                "bordeaux-threads")
   :pathname "tests"
   :serial t
