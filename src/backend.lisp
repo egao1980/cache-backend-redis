@@ -30,7 +30,12 @@ milliseconds or \"\" (no expiry). → 1 when swapped, else 0.")
     (t value)))
 
 (defmethod cache-get ((cache redis-cache-backend) key &key)
-  (%as-string (%command cache (list "GET" key))))
+  "GET KEY. → value and T on a hit; NIL and NIL on a miss (cache-protocol
+0.3.0), so a stored \"\" is told from a missing key."
+  (let ((reply (%command cache (list "GET" key))))
+    (if (eq reply :resp-null)
+        (values nil nil)
+        (values (%as-string reply) t))))
 
 (defun %ttl-milliseconds (ttl)
   "TTL seconds as integer milliseconds, at least 1 for a positive TTL."

@@ -13,6 +13,16 @@
     (ok (cache-protocol:cache-delete c "k"))
     (ok (null (cache-protocol:cache-get c "k")))))
 
+(deftest redis-get-present-flag
+  ;; cache-protocol 0.3.0: second value T on a hit, NIL on a miss (#17).
+  (multiple-value-bind (c fake) (%cache)
+    (declare (ignore fake))
+    (ok (equal '(nil nil) (multiple-value-list (cache-protocol:cache-get c "missing"))))
+    (cache-protocol:cache-put c "empty" "")
+    (ok (equal '("" t) (multiple-value-list (cache-protocol:cache-get c "empty"))))
+    (cache-protocol:cache-put c "k" "v")
+    (ok (equal '("v" t) (multiple-value-list (cache-protocol:cache-get c "k"))))))
+
 (deftest redis-incr
   (multiple-value-bind (c fake) (%cache)
     (declare (ignore fake))

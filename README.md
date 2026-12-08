@@ -77,6 +77,7 @@ Resends are at-least-once, as in redis-py: a command whose reply was lost may ru
 
 ## Commands
 
+- `cache-get` → `GET key`: `(values value t)` on a hit, `(values nil nil)` on a miss (cache-protocol 0.3.0), so a stored `""` is not a miss.
 - `cache-put` → `SET key value [EX n | PX ms]`: an integer `:ttl` is `EX`, a fraction is `PX` (`:ttl 1.5` → `PX 1500`).
 - `cache-incr` → `INCR` / `INCRBY` (Redis keeps the key's TTL).
 - `cache-cas` → `EVAL` of `+cas-lua+` with `ARGV` = absent-flag, expected, new, PX ms or `""`. Expected `nil` matches a missing key (create-if-absent), and `:ttl` sets the new value's expiry, as on `in-memory-ttl-cache`.
