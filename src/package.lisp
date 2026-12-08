@@ -1,5 +1,17 @@
 (defpackage #:cache-backend-redis
   (:use #:cl #:cache-protocol)
+  ;; The RESP3 codec and the connection live in redis-protocol; this
+  ;; package re-exports what it always exported, with cache-protocol
+  ;; conditions (see %WITH-CACHE-ERRORS).
+  (:import-from #:redis-protocol
+                #:resp-null #:resp-true #:resp-false
+                #:resp-error #:resp-error-p #:resp-error-message #:make-resp-error
+                #:resp-simple-string #:resp-simple-string-p #:resp-simple-string-value
+                #:make-resp-simple-string
+                #:resp-map #:resp-map-p #:resp-map-pairs #:make-resp-map
+                #:resp-set #:resp-set-p #:resp-set-members #:make-resp-set
+                #:*max-bulk-length* #:*max-line-length* #:*max-nesting-depth*
+                #:reconnect #:wire-text #:utf8-string)
   (:export #:resp-null
            #:resp-true
            #:resp-false

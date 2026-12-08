@@ -2,6 +2,8 @@
 
 RESP3 Redis / Valkey backend for [`cache-protocol`](https://github.com/egao1980/cache-protocol). Give it a host (or a `redis://` URL) and it owns the connection: TCP through [`io-socket`](https://github.com/egao1980/io-protocol#io-socket-deadline-bounded-socket-streams) (deadline-bounded non-blocking sockets), TLS through [`cl-stack-ssl`](https://github.com/egao1980/cl-stack-ssl) (cl+ssl), `HELLO 3` with `AUTH`, `SELECT`, reconnect after a dropped socket, `close`. Or hand it a stream / `send-fn` you manage. Unit tests need no live Valkey: they use a fake RESP server, in memory or on an ephemeral TCP port.
 
+The RESP3 codec and the connection live in [`redis-protocol`](https://github.com/egao1980/redis-protocol), which also has the rest of Redis (hashes, lists, sets, sorted sets, streams, pub/sub, pipelines, transactions, scripts). A `redis-cache-backend` is a `redis-protocol:redis-connection`, so those commands work on it too: `(redis-protocol:redis-hgetall cache "h")`. Errors from it are cache-protocol conditions when they come through this package (`cache-get`, `make-redis-cache-backend`, `parse-redis-url`, the codec functions), `redis-protocol` ones when you call `redis-protocol` directly.
+
 ```lisp
 (asdf:load-system "cache-backend-redis")
 
@@ -96,9 +98,11 @@ The codec reads and writes an `(unsigned-byte 8)` (or bivalent) stream. Text is 
 `cl-repo test`. Live tests (`tests/connect-test.lisp`, `tests/live-test.lisp`) skip without a password-protected Valkey on `127.0.0.1:16390`:
 
 ```sh
-docker run -d --name valkey-test -p 127.0.0.1:16390:6379 valkey/valkey:8 \
-  valkey-server --save "" --appendonly no --requirepass s3cret
+brew install valkey   # or apt install redis-server
+valkey-server --port 16390 --bind 127.0.0.1 --save "" --appendonly no --requirepass s3cret --daemonize yes
 ```
+
+CI runs them on ubuntu against `redis-server` from apt (job `live`).
 
 The TLS test also wants `CACHE_REDIS_TEST_TLS_PORT` and `CACHE_REDIS_TEST_CA` (see the file header). `tests/b2-adv1-test.lisp` also reads `CACHE_REDIS_TEST_REDIS5_PORT` / `CACHE_REDIS_TEST_REDIS7_PORT` (`redis:5` / `redis:7` with the same `--requirepass`) and `CACHE_REDIS_TEST_TLS_WRONG_NAME_PORT` (a TLS Valkey whose certificate, signed by the test CA, names only `other.example`).
 

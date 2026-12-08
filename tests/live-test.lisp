@@ -103,3 +103,14 @@
                         (close c)))
                     'cache-protocol:cache-error)
            "plain TCP to the TLS port fails with a cache error")))))
+
+(deftest live-backend-is-a-redis-connection
+  ;; #16: the backend is a redis-protocol connection, so typed commands work on it.
+  (with-side (side)
+    (let ((key (%key "hash")))
+      (with-redis-cache (c :host (%live-host) :port (%live-port)
+                           :password (%live-password))
+        (ok (typep c 'redis-protocol:redis-connection))
+        (redis-protocol:redis-hset c key "f" "v")
+        (ok (equal '(("f" . "v")) (redis-protocol:redis-hgetall c key)))
+        (%side side "DEL" key)))))
