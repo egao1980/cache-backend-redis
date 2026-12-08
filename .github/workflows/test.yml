@@ -10,3 +10,30 @@ on:
 jobs:
   test:
     uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
+
+  # Live tests against redis-server from apt (password-protected, port 16390;
+  # see README "Tests"). TLS / Redis 5 legs stay skipped.
+  live:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start redis-server
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q redis-server
+          sudo systemctl stop redis-server || true
+          redis-server --port 16390 --bind 127.0.0.1 --save "" --appendonly no \
+            --requirepass s3cret --daemonize yes
+          for i in $(seq 1 20); do redis-cli -p 16390 -a s3cret --no-auth-warning ping && break; sleep 0.5; done
+      - uses: egao1980/cl-repository/.github/actions/setup-lisp@main
+      - uses: egao1980/cl-repository/.github/actions/ci@main
+        with:
+          phase: install
+      - uses: egao1980/cl-repository/.github/actions/ci@main
+        with:
+          phase: test
