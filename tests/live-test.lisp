@@ -21,6 +21,17 @@
             "INCR of \"abc\" signals")
         (ok (equal "abc" (cache-protocol:cache-get c key)) "the connection is still usable")))))
 
+(deftest live-get-present-flag
+  ;; #17: a stored "" is a hit on a real server, a missing key is not.
+  (with-side (side)
+    (let ((key (%key "present")))
+      (with-redis-cache (c :host (%live-host) :port (%live-port)
+                           :password (%live-password))
+        (cache-protocol:cache-delete c key)
+        (ok (equal '(nil nil) (multiple-value-list (cache-protocol:cache-get c key))))
+        (cache-protocol:cache-put c key "")
+        (ok (equal '("" t) (multiple-value-list (cache-protocol:cache-get c key))))))))
+
 (deftest live-incr-matches-the-fake-server
   ;; *INCR-CASES* (backend-test.lisp) against the real server: the fake
   ;; server and the in-memory cache are checked against the same table.
