@@ -1,9 +1,10 @@
 (defsystem "cache-backend-redis"
-  :version "0.4.0"
+  :version "0.5.0"
   :description "Redis/Valkey backend for cache-protocol, on redis-protocol (host/port or redis:// URL with AUTH, SELECT, TLS; or an injected stream / send-fn)"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "cache-protocol" "0.3.0") (:version "redis-protocol" "0.1.0"))
+  :depends-on ((:version "cache-protocol" "0.3.0") (:version "redis-protocol" "0.1.0")
+               (:version "serdes-protocol" "0.5.0"))
   :serial t
   :pathname "src"
   :components ((:file "package")
@@ -14,7 +15,7 @@
 
 (defsystem "cache-backend-redis/tests"
   :depends-on ("cache-backend-redis" "encoding-protocol" "flexi-streams" "rove" "usocket" "io-socket"
-               "bordeaux-threads")
+               "bordeaux-threads" (:version "sexp-protocol" "0.7.0"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
@@ -30,7 +31,8 @@
                (:file "evidence-r3-test")
                (:file "round4-test")
                (:file "b2-adv1-test")
-               (:file "leftovers-test"))
+               (:file "leftovers-test")
+               (:file "values-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

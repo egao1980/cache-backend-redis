@@ -5,7 +5,12 @@
 ;;; cache-protocol backend.
 
 (defclass redis-cache-backend (redis-protocol:redis-connection cache-backend)
-  ()
+  ((serializer :initarg :serializer :initform nil
+               :reader redis-cache-backend-serializer
+               :documentation "NIL: values are text (strings, octets, numbers and
+symbols other than NIL / T go out as they print and come back as strings).
+Otherwise a SERDES-PROTOCOL backend: every value goes through its
+BACKEND-ENCODE and comes back through its BACKEND-DECODE."))
   (:documentation
    "cache-protocol backend over RESP3: a REDIS-PROTOCOL:REDIS-CONNECTION.
 With HOST it owns a connection (see MAKE-REDIS-CACHE-BACKEND); with STREAM
@@ -42,7 +47,25 @@ lock, so one backend can be shared between threads."))
 that prints it with the password and query values masked."
   (%with-cache-errors (redis-protocol:parse-redis-url url)))
 
-(defun make-redis-cache-backend (&rest args &key &allow-other-keys)
+(defun %resolve-serializer (serializer)
+  "NIL, a SERDES-PROTOCOL:SERDES-BACKEND, or a format name registered with
+serdes-protocol (:sexp once sexp-protocol is loaded). → NIL or a backend."
+  (cond
+    ((null serializer) nil)
+    ((typep serializer 'serdes-protocol:serdes-backend) serializer)
+    ((or (keywordp serializer) (stringp serializer))
+     (or (serdes-protocol:find-backend serializer nil)
+         (error 'cache-error
+                :message (format nil "no serdes-protocol backend is registered for ~S ~
+                                      (load its system first)"
+                                 serializer))))
+    (t
+     (error 'cache-error
+            :message (format nil "a :serializer is NIL, a serdes-protocol backend or a ~
+                                  format name, not a ~(~A~)"
+                             (type-of serializer))))))
+
+(defun make-redis-cache-backend (&rest args &key serializer &allow-other-keys)
   "A RESP3 backend. Either:
  - :HOST [:PORT 6379] [:USERNAME] [:PASSWORD] [:DB 0] [:TLS] or :URL
    \"redis://user:pass@host:port/db\" (\"rediss://\" for TLS; see
@@ -61,10 +84,18 @@ A caller's channel (:STREAM or :SEND-FN, only one of them) takes none of
 the connection options: :HOST, :URL, :PORT, :USERNAME, :PASSWORD, :DB,
 :TLS, :TLS-VERIFY and :CLIENT-NAME (non-NIL) signal CACHE-ERROR rather
 than be ignored, since no handshake runs on it. Keywords: see
-REDIS-PROTOCOL:REDIS-CONNECTION-INITARGS."
-  (%with-cache-errors
-    (apply #'make-instance 'redis-cache-backend
-           (apply #'redis-protocol:redis-connection-initargs 'make-redis-cache-backend args))))
+REDIS-PROTOCOL:REDIS-CONNECTION-INITARGS.
+SERIALIZER (NIL: text values) is a serdes-protocol backend, or the name of
+a registered format such as :SEXP, that values go through both ways: with
+one, any value it encodes round-trips (MEMOIZE over Redis keeps NIL, numbers
+and lists). See REDIS-CACHE-BACKEND-SERIALIZER."
+  (let ((serializer (%resolve-serializer serializer))
+        (args (copy-list args)))
+    (remf args :serializer)
+    (%with-cache-errors
+      (apply #'make-instance 'redis-cache-backend
+             :serializer serializer
+             (apply #'redis-protocol:redis-connection-initargs 'make-redis-cache-backend args)))))
 
 (defun use-redis-cache-backend (&rest args &key &allow-other-keys)
   (setf cache-protocol:*cache-backend* (apply #'make-redis-cache-backend args)))

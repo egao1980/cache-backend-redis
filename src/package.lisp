@@ -65,6 +65,7 @@
            #:fake-redis-dispatch
            #:fake-redis-send-fn
            #:fake-redis-password
-           #:*max-nesting-depth*))
+           #:*max-nesting-depth*
+           #:redis-cache-backend-serializer))
 
 (in-package #:cache-backend-redis)
