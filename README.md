@@ -84,6 +84,19 @@ Resends are at-least-once, as in redis-py: a command whose reply was lost may ru
 - `cache-incr` → `INCR` / `INCRBY` (Redis keeps the key's TTL).
 - `cache-cas` → `EVAL` of `+cas-lua+` with `ARGV` = absent-flag, expected, new, PX ms or `""`. Expected `nil` matches a missing key (create-if-absent), and `:ttl` sets the new value's expiry, as on `in-memory-ttl-cache`.
 
+### Values
+
+Without a serializer, values are text, as in redis-py: a string or an `(unsigned-byte 8)` vector goes out as it is, a number, character or symbol as it prints, and every value comes back as a string (`42` → `"42"`). Anything else (`nil`, `t`, a list, another vector or object) signals `cache-error` before anything is sent, since its printed form would come back as a different value (`nil` as the true value `"NIL"`).
+
+For Lisp data, give the backend a `:serializer`: a serdes-protocol backend, or a registered format name. Every value then goes through its `backend-encode` and comes back through its `backend-decode`, so `memoize` over Redis keeps `nil`, numbers and lists. `:sexp` (sexp-protocol 0.7.0) reads with `safe-read-sexp`: nothing is evaluated or interned, and a stored value it refuses is a `cache-error`.
+
+```lisp
+(asdf:load-system "sexp-protocol")
+(with-redis-cache (c :host "127.0.0.1" :serializer :sexp)
+  (cache-protocol:cache-put c "k" '(1 "a" nil))
+  (cache-protocol:cache-get c "k"))   ; → (1 "a" NIL), T
+```
+
 Encoded types: simple string, error, integer, blob, array, null, map, set, bool, double. Decoded also: verbatim string, blob error, big number, push, attribute (skipped).
 
 ## Wire encoding

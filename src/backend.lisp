@@ -29,13 +29,60 @@ milliseconds or \"\" (no expiry). → 1 when swapped, else 0.")
      (%utf8-string value))
     (t value)))
 
+(defun %text-value-p (value)
+  "Can VALUE go out as text and come back as the same text? Strings and
+octets as they are, numbers and characters as they print, symbols other
+than NIL and T by name."
+  (typep value '(or string (vector (unsigned-byte 8)) real character
+                 (and symbol (not boolean)))))
+
+(defun %encode-value (cache value key)
+  "VALUE as it goes on the wire: through the backend's serializer, or as
+text. Text mode refuses NIL, T, lists and other objects with CACHE-ERROR
+before anything is sent: their printed form would come back as a string
+(NIL as the true value \"NIL\")."
+  (let ((serializer (redis-cache-backend-serializer cache)))
+    (cond
+      (serializer
+       (handler-case (serdes-protocol:backend-encode serializer value)
+         (error (e)
+           (error 'cache-error
+                  :key key
+                  :message (format nil "the serializer cannot encode a ~(~A~): ~A"
+                                   (type-of value) e)))))
+      ((typep value '(and vector (not string) (vector (unsigned-byte 8))))
+       value)
+      ((%text-value-p value)
+       (%wire-text value))
+      (t
+       (error 'cache-error
+              :key key
+              :message (format nil "a ~(~A~) has no text form that reads back as it: ~
+                                    give the backend a :serializer (e.g. :sexp), or store a string"
+                               (if (null value) 'null (type-of value))))))))
+
+(defun %decode-value (cache reply key)
+  "A GET reply (not a miss) as the value: text, or through the serializer.
+What the serializer cannot decode is a CACHE-ERROR; nothing is evaluated or
+interned (the serializer reads data, never the Lisp reader)."
+  (let ((serializer (redis-cache-backend-serializer cache))
+        (text (%as-string reply)))
+    (if (null serializer)
+        text
+        (handler-case (serdes-protocol:backend-decode serializer text)
+          (error (e)
+            (error 'cache-error
+                   :key key
+                   :message (format nil "the stored value does not decode: ~A" e)))))))
+
 (defmethod cache-get ((cache redis-cache-backend) key &key)
   "GET KEY. → value and T on a hit; NIL and NIL on a miss (cache-protocol
-0.3.0), so a stored \"\" is told from a missing key."
+0.3.0), so a stored \"\" is told from a missing key. The value is text, or
+what the backend's serializer decodes."
   (let ((reply (%command cache (list "GET" key))))
     (if (eq reply :resp-null)
         (values nil nil)
-        (values (%as-string reply) t))))
+        (values (%decode-value cache reply key) t))))
 
 (defun %ttl-milliseconds (ttl)
   "TTL seconds as integer milliseconds, at least 1 for a positive TTL."
@@ -52,7 +99,7 @@ non-positive TTL is sent as is, and the server refuses it."
    (t (list "PX" (%wire-text (%ttl-milliseconds ttl))))))
 
 (defmethod cache-put ((cache redis-cache-backend) key value &key ttl)
-  (%command cache (append (list "SET" key (%wire-text value))
+  (%command cache (append (list "SET" key (%encode-value cache value key))
                           (%expiry-args ttl)))
   value)
 
@@ -74,8 +121,8 @@ non-positive TTL is sent as is, and the server refuses it."
   (check-type ttl (or null real))
   (let ((reply (%command cache (list "EVAL" +cas-lua+ "1" key
                                      (if (null expected) "1" "0")
-                                     (if (null expected) "" (%wire-text expected))
-                                     (%wire-text new)
+                                     (if (null expected) "" (%encode-value cache expected key))
+                                     (%encode-value cache new key)
                                      (if ttl (%wire-text (%ttl-milliseconds ttl)) ""))
                          :key key)))
     (cond
@@ -136,10 +183,14 @@ value must fit in (signed-byte 64). \"007\" and \"-0\" are refused."
               (let ((n (parse-integer text)))
                 (and (typep n '(signed-byte 64)) n))))))
 
+(defun %fr-word-p (word arg)
+  "Is ARG the command word WORD? A value given as octets never is."
+  (and (stringp arg) (string-equal word arg)))
+
 (defun %fr-expiry (args)
   "Seconds from EX n / PX ms in SET ARGS: NIL, a real, or :invalid."
-  (let* ((ex (position "EX" args :test #'string-equal))
-         (px (position "PX" args :test #'string-equal))
+  (let* ((ex (position "EX" args :test #'%fr-word-p))
+         (px (position "PX" args :test #'%fr-word-p))
          (n (cond (ex (%fr-integer (nth (1+ ex) args)))
                   (px (%fr-integer (nth (1+ px) args))))))
     (cond
@@ -188,7 +239,7 @@ value must fit in (signed-byte 64). \"007\" and \"-0\" are refused."
      ((string= cmd "SET")
       (let* ((key (first args))
              (value (second args))
-             (nx (find "NX" args :test #'string-equal))
+             (nx (find "NX" args :test #'%fr-word-p))
              (ttl (%fr-expiry args)))
         (cond
          ((eq ttl :invalid)
