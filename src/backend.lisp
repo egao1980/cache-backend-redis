@@ -75,6 +75,9 @@ interned (the serializer reads data, never the Lisp reader)."
                    :key key
                    :message (format nil "the stored value does not decode: ~A" e)))))))
 
+(defmethod cache-protocol:cache-preserves-values-p ((cache redis-cache-backend))
+  (not (null (redis-cache-backend-serializer cache))))
+
 (defmethod cache-get ((cache redis-cache-backend) key &key)
   "GET KEY. → value and T on a hit; NIL and NIL on a miss (cache-protocol
 0.3.0), so a stored \"\" is told from a missing key. The value is text, or
