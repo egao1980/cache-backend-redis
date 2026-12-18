@@ -88,7 +88,14 @@ Resends are at-least-once, as in redis-py: a command whose reply was lost may ru
 
 Without a serializer, values are text, as in redis-py: a string or an `(unsigned-byte 8)` vector goes out as it is, a number, character or symbol as it prints, and every value comes back as a string (`42` → `"42"`). Anything else (`nil`, `t`, a list, another vector or object) signals `cache-error` before anything is sent, since its printed form would come back as a different value (`nil` as the true value `"NIL"`).
 
-For Lisp data, give the backend a `:serializer`: a serdes-protocol backend, or a registered format name. Every value then goes through its `backend-encode` and comes back through its `backend-decode`, so `memoize` over Redis keeps `nil`, numbers and lists. `:sexp` (sexp-protocol 0.7.0) reads with `safe-read-sexp`: nothing is evaluated or interned, and a stored value it refuses is a `cache-error`.
+In text mode, `cache-preserves-values-p` returns `nil`. Both `memoize` and
+`defmemo` signal `cache-error` before the first lookup because a cache hit
+could change the result's type.
+
+For Lisp data, give the backend a `:serializer` that preserves the result types
+you use. Supply a serdes-protocol backend or a registered format name.
+For example, `:sexp` keeps `nil`, numbers and lists. It uses `safe-read-sexp`
+and signals `cache-error` for a stored value it refuses.
 
 ```lisp
 (asdf:load-system "sexp-protocol")

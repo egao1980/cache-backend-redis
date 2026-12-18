@@ -10,6 +10,14 @@
     (values (make-redis-cache-backend :send-fn (fake-redis-send-fn fake) :serializer serializer)
             fake)))
 
+(deftest memoization-requires-a-serializer
+  (let ((text (%serialized-cache nil))
+        (typed (%serialized-cache (sexp-protocol:make-sexp-backend))))
+    (ng (cache-protocol:cache-preserves-values-p text))
+    (ok (cache-protocol:cache-preserves-values-p typed))
+    (ok (signals (cache-protocol:memoize #'identity :cache text)
+                 'cache-protocol:cache-error))))
+
 (deftest-parametrize memoize-over-a-serialized-store-keeps-the-value
     ((what result)
      ("an integer" 40)

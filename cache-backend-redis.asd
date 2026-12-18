@@ -1,9 +1,9 @@
 (defsystem "cache-backend-redis"
-  :version "0.5.0"
+  :version "0.5.1"
   :description "Redis/Valkey backend for cache-protocol, on redis-protocol (host/port or redis:// URL with AUTH, SELECT, TLS; or an injected stream / send-fn)"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "cache-protocol" "0.3.0") (:version "redis-protocol" "0.1.0")
+  :depends-on ((:version "cache-protocol" "0.4.0") (:version "redis-protocol" "0.1.0")
                (:version "serdes-protocol" "0.5.0"))
   :serial t
   :pathname "src"
