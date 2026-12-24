@@ -14,7 +14,7 @@
   :in-order-to ((test-op (test-op "cache-backend-redis/tests"))))
 
 (defsystem "cache-backend-redis/tests"
-  :depends-on ("cache-backend-redis" "encoding-protocol" "flexi-streams" "rove" "usocket" "io-socket"
+  :depends-on ("cache-backend-redis" "encoding-protocol" "flexi-streams" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2") "usocket" "io-socket"
                "bordeaux-threads" (:version "sexp-protocol" "0.7.0"))
   :pathname "tests"
   :serial t
