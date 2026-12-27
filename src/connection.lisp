@@ -10,7 +10,13 @@
                :documentation "NIL: values are text (strings, octets, numbers and
 symbols other than NIL / T go out as they print and come back as strings).
 Otherwise a SERDES-PROTOCOL backend: every value goes through its
-BACKEND-ENCODE and comes back through its BACKEND-DECODE."))
+BACKEND-ENCODE and comes back through its BACKEND-DECODE.")
+   (hits :initform 0 :accessor %hits)
+   (misses :initform 0 :accessor %misses)
+   (counter-lock :initform (concurrency-protocol:make-lock :name "redis cache counters")
+                 :reader %counter-lock
+                 :documentation "Guards HITS and MISSES. Not the connection's lock:
+CACHE-STATS must not wait for a command on the network."))
   (:documentation
    "cache-protocol backend over RESP3: a REDIS-PROTOCOL:REDIS-CONNECTION.
 With HOST it owns a connection (see MAKE-REDIS-CACHE-BACKEND); with STREAM

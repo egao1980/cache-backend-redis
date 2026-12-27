@@ -78,14 +78,40 @@ interned (the serializer reads data, never the Lisp reader)."
 (defmethod cache-protocol:cache-preserves-values-p ((cache redis-cache-backend))
   (not (null (redis-cache-backend-serializer cache))))
 
+(defun %look-up (cache key)
+  "GET KEY. → the raw reply, :RESP-NULL when there is no entry."
+  (%command cache (list "GET" key)))
+
+(defun %reply-values (cache reply key)
+  "What CACHE-GET returns for REPLY."
+  (if (eq reply :resp-null)
+      (values nil nil)
+      (values (%decode-value cache reply key) t)))
+
 (defmethod cache-get ((cache redis-cache-backend) key &key)
   "GET KEY. → value and T on a hit; NIL and NIL on a miss (cache-protocol
 0.3.0), so a stored \"\" is told from a missing key. The value is text, or
-what the backend's serializer decodes."
-  (let ((reply (%command cache (list "GET" key))))
-    (if (eq reply :resp-null)
-        (values nil nil)
-        (values (%decode-value cache reply key) t))))
+what the backend's serializer decodes. A hit or a miss is counted
+(CACHE-STATS) once the server has answered."
+  (let ((reply (%look-up cache key)))
+    (concurrency-protocol:with-lock ((%counter-lock cache))
+      (if (eq reply :resp-null)
+          (incf (%misses cache))
+          (incf (%hits cache))))
+    (%reply-values cache reply key)))
+
+(defmethod cache-stats ((cache redis-cache-backend))
+  "The :HITS and :MISSES of CACHE-GET through this object, since it was made
+or reset. Other clients' look-ups are not in them. Evictions, expirations,
+entries and weight are the server's and are left out: nothing is asked of it."
+  (concurrency-protocol:with-lock ((%counter-lock cache))
+    (list :hits (%hits cache) :misses (%misses cache))))
+
+(defmethod cache-reset-stats ((cache redis-cache-backend))
+  (concurrency-protocol:with-lock ((%counter-lock cache))
+    (setf (%hits cache) 0
+          (%misses cache) 0))
+  cache)
 
 (defun %ttl-milliseconds (ttl)
   "TTL seconds as integer milliseconds, at least 1 for a positive TTL."
@@ -131,7 +157,7 @@ non-positive TTL is sent as is, and the server refuses it."
     (cond
       ((and (integerp reply) (plusp reply)) new)
       (t
-       (let ((actual (cache-get cache key)))
+       (let ((actual (values (%reply-values cache (%look-up cache key) key))))
          (restart-case
              (error 'cache-cas-mismatch
                     :key key :expected expected :actual actual)
